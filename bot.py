@@ -1,17 +1,24 @@
 import asyncio
+import logging
 import os
+import re
 import sqlite3
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from rcon.source import rcon
 
 TOKEN = os.environ["BOT_TOKEN"]          # токен от @BotFather
-CHANNEL = "@your_channel"                # ваш канал
-REWARD = "Ваш промокод: TALL2027"        # награда
+CHANNEL = "@tallworld"                # ваш канал
+COMMAND = "give {nick} diamond 5"       # что выдавать на сервере
+
+RCON_HOST = os.environ["RCON_HOST"]      # IP сервера
+RCON_PORT = int(os.environ["RCON_PORT"])
+RCON_PASSWORD = os.environ["RCON_PASSWORD"]
 
 db = sqlite3.connect("users.db")
-db.execute("CREATE TABLE IF NOT EXISTS rewarded (user_id INTEGER PRIMARY KEY)")
+db.execute("CREATE TABLE IF NOT EXISTS given (user_id INTEGER PRIMARY KEY, nick TEXT UNIQUE)")
 
 dp = Dispatcher()
 
@@ -21,32 +28,65 @@ keyboard = InlineKeyboardMarkup(inline_keyboard=[
 ])
 
 
-@dp.message(CommandStart())
+async def is_subscribed(bot: Bot, user_id: int) -> bool:
+    member = await bot.get_chat_member(CHANNEL, user_id)
+    return member.status in ("member", "administrator", "creator") or (
+        member.status == "restricted" and member.is_member
+    )
+
+
+@dp.message(CommandStart(), F.chat.type == "private")
 async def start(message: Message):
     await message.answer("Подпишись на канал и получи награду!", reply_markup=keyboard)
 
 
 @dp.callback_query(F.data == "check")
 async def check(call: CallbackQuery, bot: Bot):
-    member = await bot.get_chat_member(CHANNEL, call.from_user.id)
-    subscribed = member.status in ("member", "administrator", "creator") or (
-        member.status == "restricted" and member.is_member
-    )
-    if not subscribed:
+    if not await is_subscribed(bot, call.from_user.id):
         await call.answer("Ты ещё не подписался", show_alert=True)
         return
+    await call.answer()
+    await bot.send_message(call.from_user.id, "Зайди на сервер и напиши мне свой ник.")
 
-    cursor = db.execute("INSERT OR IGNORE INTO rewarded VALUES (?)", (call.from_user.id,))
-    db.commit()
-    if cursor.rowcount == 0:
-        await call.answer("Ты уже получал награду", show_alert=True)
+
+@dp.message(F.text, F.chat.type == "private")
+async def give(message: Message, bot: Bot):
+    nick = message.text.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_]{3,16}", nick):
+        await message.answer("Напиши ник: 3-16 латинских букв, цифр или _")
+        return
+    user_id = message.from_user.id
+    if not await is_subscribed(bot, user_id):
+        await message.answer("Сначала подпишись на канал.", reply_markup=keyboard)
         return
 
-    await call.answer()
-    await bot.send_message(call.from_user.id, REWARD)
+    try:
+        with db:
+            db.execute("INSERT INTO given VALUES (?, ?)", (user_id, nick.lower()))
+    except sqlite3.IntegrityError:
+        await message.answer("Награда на этот аккаунт или ник уже выдана.")
+        return
+
+    try:
+        answer = await asyncio.wait_for(
+            rcon(COMMAND.format(nick=nick), host=RCON_HOST, port=RCON_PORT, passwd=RCON_PASSWORD),
+            timeout=10,
+        )
+    except Exception:
+        logging.exception("Ошибка RCON")
+        answer = None
+
+    logging.info("Ответ сервера: %s", answer)
+    if answer is None or not answer.startswith(("Gave", "Выдано")):
+        with db:
+            db.execute("DELETE FROM given WHERE user_id = ?", (user_id,))
+        await message.answer("Не получилось. Проверь, что ты на сервере, и отправь ник ещё раз.")
+        return
+    await message.answer("Готово, награда в инвентаре!")
 
 
 async def main():
+    logging.basicConfig(level=logging.INFO)
     await dp.start_polling(Bot(TOKEN))
 
 
