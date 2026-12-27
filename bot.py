@@ -77,7 +77,7 @@ async def give(message: Message, bot: Bot):
         answer = None
 
     logging.info("Ответ сервера: %s", answer)
-    if answer is None or not answer.startswith(("Gave", "Выдано")):
+    if answer is None or any(x in answer.lower() for x in ("no player", "not found", "unknown", "не найден")):
         with db:
             db.execute("DELETE FROM given WHERE user_id = ?", (user_id,))
         await message.answer("Не получилось. Проверь, что ты на сервере, и отправь ник ещё раз.")
