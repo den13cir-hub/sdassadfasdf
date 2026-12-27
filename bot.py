@@ -5,13 +5,15 @@ import re
 import sqlite3
 
 from aiogram import Bot, Dispatcher, F
+from aiogram.client.default import DefaultBotProperties
 from aiogram.filters import CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from rcon.source import rcon
 
 TOKEN = os.environ["BOT_TOKEN"]          # токен от @BotFather
-CHANNEL = "@tallworld"                # ваш канал
-COMMAND = "give {nick} diamond 5"       # что выдавать на сервере
+CHANNEL = "@tallworld"                   # ваш канал
+COMMAND = "points give {nick} 1000"       # что выдавать на сервере
+TITLE = 'minecraft:title {nick} title {{"text":"Награда получена!","color":"green"}}'
 
 RCON_HOST = os.environ["RCON_HOST"]      # IP сервера
 RCON_PORT = int(os.environ["RCON_PORT"])
@@ -23,8 +25,8 @@ db.execute("CREATE TABLE IF NOT EXISTS given (user_id INTEGER PRIMARY KEY, nick 
 dp = Dispatcher()
 
 keyboard = InlineKeyboardMarkup(inline_keyboard=[
-    [InlineKeyboardButton(text="Подписаться", url=f"https://t.me/{CHANNEL[1:]}")],
-    [InlineKeyboardButton(text="Проверить подписку", callback_data="check")],
+    [InlineKeyboardButton(text="📢 Подписаться на канал", url=f"https://t.me/{CHANNEL[1:]}", style="primary")],
+    [InlineKeyboardButton(text="✅ Проверить подписку", callback_data="check", style="success")],
 ])
 
 
@@ -37,34 +39,42 @@ async def is_subscribed(bot: Bot, user_id: int) -> bool:
 
 @dp.message(CommandStart(), F.chat.type == "private")
 async def start(message: Message):
-    await message.answer("Подпишись на канал и получи награду!", reply_markup=keyboard)
+    await message.answer((
+        "🎄 <b>TallWorld » Награды</b> 🎄\n\n"
+        "Новогодний подарок за подписку:\n"
+        "<blockquote>💰 <b>1000 рилликов</b> на сервере</blockquote>\n"
+        "<b>Как получить:</b>\n"
+        "1️⃣ Подпишись на канал\n"
+        "2️⃣ Нажми «Проверить подписку»\n"
+        "3️⃣ Напиши свой ник"
+    ), reply_markup=keyboard)
 
 
 @dp.callback_query(F.data == "check")
 async def check(call: CallbackQuery, bot: Bot):
     if not await is_subscribed(bot, call.from_user.id):
-        await call.answer("Ты ещё не подписался", show_alert=True)
+        await call.answer("❌ Ты ещё не подписался на канал", show_alert=True)
         return
     await call.answer()
-    await bot.send_message(call.from_user.id, "Зайди на сервер и напиши мне свой ник.")
+    await bot.send_message(call.from_user.id, "✅ <b>Подписка есть!</b>\n\n🎮 Зайди на сервер и напиши мне свой ник.")
 
 
 @dp.message(F.text, F.chat.type == "private")
 async def give(message: Message, bot: Bot):
     nick = message.text.strip()
     if not re.fullmatch(r"[A-Za-z0-9_]{3,16}", nick):
-        await message.answer("Напиши ник: 3-16 латинских букв, цифр или _")
+        await message.answer("✏️ Ник: <b>3–16</b> латинских букв, цифр или <code>_</code>")
         return
     user_id = message.from_user.id
     if not await is_subscribed(bot, user_id):
-        await message.answer("Сначала подпишись на канал.", reply_markup=keyboard)
+        await message.answer("📢 Сначала подпишись на канал.", reply_markup=keyboard)
         return
 
     try:
         with db:
             db.execute("INSERT INTO given VALUES (?, ?)", (user_id, nick.lower()))
     except sqlite3.IntegrityError:
-        await message.answer("Награда на этот аккаунт или ник уже выдана.")
+        await message.answer("🎁 Награда на этот аккаунт или ник уже выдана.")
         return
 
     try:
@@ -80,14 +90,23 @@ async def give(message: Message, bot: Bot):
     if answer is None or any(x in answer.lower() for x in ("no player", "not found", "unknown", "не найден")):
         with db:
             db.execute("DELETE FROM given WHERE user_id = ?", (user_id,))
-        await message.answer("Не получилось. Проверь, что ты на сервере, и отправь ник ещё раз.")
+        await message.answer("😕 <b>Не получилось.</b>\nПроверь, что ты на сервере, и отправь ник ещё раз.")
         return
-    await message.answer("Готово, награда в инвентаре!")
+    try:
+        title_answer = await asyncio.wait_for(
+            rcon(TITLE.format(nick=nick), host=RCON_HOST, port=RCON_PORT, passwd=RCON_PASSWORD),
+            timeout=10,
+        )
+        logging.info("Ответ на title: %s", title_answer)
+    except Exception:
+        logging.exception("Не удалось показать надпись")
+
+    await message.answer(f"🎉 <b>Готово!</b>\n\n💰 1000 рилликов начислено игроку <code>{nick}</code>.\n🎄 С наступающим!")
 
 
 async def main():
     logging.basicConfig(level=logging.INFO)
-    await dp.start_polling(Bot(TOKEN))
+    await dp.start_polling(Bot(TOKEN, default=DefaultBotProperties(parse_mode="HTML")))
 
 
 if __name__ == "__main__":
