@@ -14,6 +14,7 @@ TOKEN = os.environ["BOT_TOKEN"]          # токен от @BotFather
 CHANNEL = "@tallworld"                   # ваш канал
 COMMAND = "points give {nick} 1000"       # что выдавать на сервере
 TITLE = 'minecraft:title {nick} title {{"text":"Награда получена!","color":"green"}}'
+SOUND = "minecraft:execute at {nick} run playsound minecraft:entity.player.levelup master {nick} ~ ~ ~ 1 1"
 
 RCON_HOST = os.environ["RCON_HOST"]      # IP сервера
 RCON_PORT = int(os.environ["RCON_PORT"])
@@ -98,8 +99,13 @@ async def give(message: Message, bot: Bot):
             timeout=10,
         )
         logging.info("Ответ на title: %s", title_answer)
+        sound_answer = await asyncio.wait_for(
+            rcon(SOUND.format(nick=nick), host=RCON_HOST, port=RCON_PORT, passwd=RCON_PASSWORD),
+            timeout=10,
+        )
+        logging.info("Ответ на звук: %s", sound_answer)
     except Exception:
-        logging.exception("Не удалось показать надпись")
+        logging.exception("Не удалось показать надпись или звук")
 
     await message.answer(f"🎉 <b>Готово!</b>\n\n💰 1000 рилликов начислено игроку <code>{nick}</code>.\n🎄 С наступающим!")
 
