@@ -13,8 +13,15 @@ from rcon.source import rcon
 TOKEN = os.environ["BOT_TOKEN"]          # токен от @BotFather
 CHANNEL = "@tallworld"                   # ваш канал
 COMMAND = "points give {nick} 1000"       # что выдавать на сервере
-TITLE = 'minecraft:title {nick} title {{"text":"Награда получена!","color":"green"}}'
-SOUND = "minecraft:execute at {nick} run playsound minecraft:entity.player.levelup master {nick} ~ ~ ~ 1 1"
+REWARD_EFFECTS = [
+    "minecraft:title {nick} times 10 70 20",
+    'minecraft:title {nick} subtitle {"text":"+1000 рилликов","color":"gold"}',
+    'minecraft:title {nick} title {"text":"✔ Награда получена!","color":"green","bold":true}',
+    'minecraft:tellraw {nick} [{"text":"\\n★ TallWorld ★\\n","color":"gold","bold":true},{"text":"Тебе начислено ","color":"white"},{"text":"1000 рилликов","color":"yellow","bold":true},{"text":"\\nСпасибо за подписку! С наступающим!\\n","color":"aqua"}]',
+    "minecraft:execute at {nick} run particle minecraft:totem_of_undying ~ ~1 ~ 0.5 1 0.5 0.3 100",
+    "minecraft:execute at {nick} run playsound minecraft:ui.toast.challenge_complete master {nick} ~ ~ ~ 1 1",
+    "minecraft:execute at {nick} run playsound minecraft:entity.firework_rocket.twinkle master {nick} ~ ~ ~ 1 1",
+]
 
 RCON_HOST = os.environ["RCON_HOST"]      # IP сервера
 RCON_PORT = int(os.environ["RCON_PORT"])
@@ -29,6 +36,19 @@ keyboard = InlineKeyboardMarkup(inline_keyboard=[
     [InlineKeyboardButton(text="📢 Подписаться на канал", url=f"https://t.me/{CHANNEL[1:]}", style="primary")],
     [InlineKeyboardButton(text="✅ Проверить подписку", callback_data="check", style="success")],
 ])
+
+
+async def play_effects(nick: str, commands: list):
+    for command in commands:
+        try:
+            answer = await asyncio.wait_for(
+                rcon(command.replace("{nick}", nick), host=RCON_HOST, port=RCON_PORT, passwd=RCON_PASSWORD),
+                timeout=10,
+            )
+            logging.info("Ответ на эффект: %s", answer)
+        except Exception:
+            logging.exception("Не удалось показать эффект")
+            return
 
 
 async def is_subscribed(bot: Bot, user_id: int) -> bool:
@@ -93,19 +113,7 @@ async def give(message: Message, bot: Bot):
             db.execute("DELETE FROM given WHERE user_id = ?", (user_id,))
         await message.answer("😕 <b>Не получилось.</b>\nПроверь, что ты на сервере, и отправь ник ещё раз.")
         return
-    try:
-        title_answer = await asyncio.wait_for(
-            rcon(TITLE.format(nick=nick), host=RCON_HOST, port=RCON_PORT, passwd=RCON_PASSWORD),
-            timeout=10,
-        )
-        logging.info("Ответ на title: %s", title_answer)
-        sound_answer = await asyncio.wait_for(
-            rcon(SOUND.format(nick=nick), host=RCON_HOST, port=RCON_PORT, passwd=RCON_PASSWORD),
-            timeout=10,
-        )
-        logging.info("Ответ на звук: %s", sound_answer)
-    except Exception:
-        logging.exception("Не удалось показать надпись или звук")
+    await play_effects(nick, REWARD_EFFECTS)
 
     await message.answer(f"🎉 <b>Готово!</b>\n\n💰 1000 рилликов начислено игроку <code>{nick}</code>.\n🎄 С наступающим!")
 
